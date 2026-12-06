@@ -67,6 +67,8 @@ The preprocessed EEG is only needed for scripts 02, 03 and 11, which build `outp
 Python 3.13.
 
 ```bash
+git clone https://github.com/yunjin-lim/pomdp-eeg-attention.git
+cd pomdp-eeg-attention
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
