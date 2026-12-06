@@ -1,6 +1,6 @@
 # Pre-specified Analysis Plan
 
-Fixed on 2026-11-23, before running any of the analyses below. Results already computed by
+Fixed on 2026-12-02, before running any of the analyses below. Results already computed by
 `08_evaluate_cv.py`, `09_sensitivity.py` and `12_ablation_and_multifeat.py` are prior work and are not
 re-labelled as confirmatory.
 
@@ -29,7 +29,7 @@ upper bound when the model is wrong.
 
 **Protocol** (new script `13_repeated_splits.py`, reusing functions from `08_evaluate_cv.py`):
 
-1. Run R = 100 splits. For split r, use `numpy.random.default_rng(20261123 + r)` to draw 7 test
+1. Run R = 100 splits. For split r, use `numpy.random.default_rng(20261202 + r)` to draw 7 test
    participants. The remaining 14 are the training set.
 2. Training set: fit the HMM (15 restarts), the bin edges and O(o|z). Build the agent POMDP, then
    solve PBVI and QMDP and tune MyopicEEG.
