@@ -29,7 +29,7 @@ upper bound when the model is wrong.
 
 **Protocol** (new script `13_repeated_splits.py`, reusing functions from `08_evaluate_cv.py`):
 
-1. Run R = 100 splits. For split r, use `numpy.random.default_rng(20261202 + r)` to draw 7 test
+1. Run R = 100 splits. For split r, use `numpy.random.default_rng(20261123 + r)` to draw 7 test
    participants. The remaining 14 are the training set.
 2. Training set: fit the HMM (15 restarts), the bin edges and O(o|z). Build the agent POMDP, then
    solve PBVI and QMDP and tune MyopicEEG.
@@ -94,7 +94,7 @@ All checks use the same R = 100 splits and seeds as §2. If compute time is tigh
 - Report C1, C2, and PBVI minus the best baseline. **BlindPBVI is counted as a baseline here**,
   unlike in `09_sensitivity.py`.
 
-## 4. Parameter-uncertainty evaluation (planned for 2026-12-03; robustness, not out-of-sample)
+## 4. Parameter-uncertainty evaluation (robustness, not out-of-sample)
 
 - Solve the policies once on all 21 participants.
 - Draw B = 200 bootstrap resamples of participants. Fit a 2-state HMM to each resample and use it as
