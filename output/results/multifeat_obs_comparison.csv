@@ -1,0 +1,5 @@
+model,n_obs,MI_bits,LOPO_auc_pooled,LOPO_auc_within_sub
+itpc_only_cal5_4bin,4,0.01894,0.5427,0.6558
+parsimonious_4feat_NB_3bin,81,0.04729,0.5917,0.6598
+all9feat_cal5_logreg_4bin,4,0.07574,0.5573,0.5953
+all9feat_cal5_logreg_6bin,6,0.07821,0.5709,0.5975

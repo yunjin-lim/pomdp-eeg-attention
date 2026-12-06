@@ -1,0 +1,8 @@
+policy,net_hits,gross_hits,n_interventions
+Never,253.43,253.43,0.0
+Fixed@60m,258.69,261.19,1.0
+MyopicEEG,253.26,259.26,2.4
+BlindPBVI,261.42,268.09,2.67
+QMDP,261.24,265.96,1.89
+PBVI,262.56,269.56,2.8
+OracleMDP,267.39,277.44,4.02

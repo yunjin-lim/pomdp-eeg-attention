@@ -1,0 +1,5 @@
+model,n_states,time_varying,n_params,train_ll,AIC,BIC,LOPO_heldout_ll
+2state_homogeneous,2,False,5,-1862.0,3734.01,3757.67,-1883.93
+2state_time_varying,2,True,9,-1852.24,3722.47,3765.07,-1881.81
+3state_homogeneous,3,False,11,-1780.62,3583.24,3635.3,-1797.54
+3state_time_varying,3,True,23,-1761.0,3568.0,3676.86,-1797.53

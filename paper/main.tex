@@ -1,0 +1,341 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage[style=ieee,backend=biber]{biblatex}
+\addbibresource{refs.bib}
+
+\graphicspath{{figures/}}
+\newcommand{\Cone}{C1}
+\newcommand{\Ctwo}{C2}
+
+\begin{document}
+\pagestyle{plain}
+
+\title{When to Intervene on Lapsing Attention: \\
+A POMDP Analysis of EEG-Guided Timing}
+
+\author{\IEEEauthorblockN{Jane Lim}
+\IEEEauthorblockA{M.S. Health Data Science, UCSF\\
+UC Exchange Scholar\\
+janelim@stanford.edu}}
+
+\maketitle
+\thispagestyle{plain}
+
+% ======================================================================
+\begin{abstract}
+Attention declines over long tasks, and a well-timed intervention can restore it, but each intervention has a cost and its effect may fade with repetition. We cast intervention timing as a partially observable Markov decision process (POMDP). The hidden state is engaged versus lapsed attention, the observation is an EEG marker (mid-frontal and parieto-occipital theta inter-trial phase coherence, ITPC), and the agent decides once per 60-trial window whether to intervene. We fit the model to an 80-minute target-detection dataset from 21 participants and solve it with point-based value iteration (PBVI). We compare PBVI against four baselines and against BlindPBVI, the same planner with the EEG removed. Under a pre-specified evaluation of 100 random group splits with 14 training and 7 test participants, PBVI earned on average 7.5 more net hits than never intervening (corrected 95\% CI $[-4.6, 19.7]$) and was ahead in 86\% of splits, although the gain was not statistically established. It grew with intervention efficacy and shrank with cost, as the model predicts. We found no evidence that EEG added value for new participants: PBVI $-$ BlindPBVI was $-0.07$ $[-5.1, 4.9]$ and stayed near zero ($-0.3$ to $+1.0$) in every robustness condition. Within the participants it was fit to, the EEG did carry state information ($+1.5$ hits, removed by a within-participant permutation), but this information did not transfer across people. Whatever benefit belief-based planning provides comes mostly from scheduling interventions well, and EEG-guided timing will likely require per-person calibration.
+\end{abstract}
+
+% ======================================================================
+\section{Introduction}\label{sec:intro}
+
+Keeping attention on a monotonous task for an hour or more is hard. Performance drifts down over time, and people move between periods of focused engagement and lapses~\cite{esterman2013,esterman2019}. Short interventions such as a prompt, a break or an incentive can pull a lapsed person back. In our dataset, a monetary incentive announced after 60 minutes raised the hit rate from .55 to .68 between consecutive windows, and 15 of 21 participants improved (paired $t$, $p=.048$; Fig.~\ref{fig:task}).
+
+Interventions are not free. They interrupt the task, and repeated prompts tend to lose their effect. The useful question is therefore \emph{when} to intervene. This is a sequential decision under uncertainty, because whether a person is engaged right now cannot be seen directly: it can only be inferred from noisy behavior and, possibly, physiology. Theta-band ITPC tracks time on task in this paradigm~\cite{reteig2019}. If it also tracks momentary engagement, a planner could intervene when it believes a lapse has occurred instead of following a fixed clock.
+
+We ask two questions:
+\begin{enumerate}
+\item Does belief-based planning beat simple intervention policies on \emph{held-out} participants?
+\item Does the EEG observation add value beyond what the planner already knows from elapsed time and intervention history?
+\end{enumerate}
+The second is a value-of-information (VOI) question~\cite{howard1966}\cite[Sec.~6.6]{kochenderfer2022}. We answer it with a matched control, BlindPBVI, which solves the same POMDP but never conditions on EEG. The difference PBVI $-$ BlindPBVI therefore isolates what EEG contributes.
+
+\textbf{Contributions.}
+(i)~A time-varying intervention POMDP with fading efficacy, fit to real EEG and behavior from 21 participants.
+(ii)~A held-out evaluation, specified before it was run, that separates the value of scheduling from the value of sensing, with robustness checks for misspecified intervention parameters and a parameter-uncertainty analysis.
+(iii)~A permutation control showing that the EEG marker carries state information within the participants it was fit to. This shows that its near-zero held-out value reflects a failure to transfer rather than an absence of signal.
+
+% ======================================================================
+\section{Related Work}
+
+\textbf{Sustained attention and EEG.} Vigilance studies have long shown that performance declines with time on task. More recent work describes attention as fluctuating between ``in the zone'' and ``out of the zone'' states rather than decaying smoothly~\cite{esterman2013,esterman2019}. Mind-wandering research links lapses to self-generated thought~\cite{smallwood2015}. ITPC measures how consistently oscillatory phase aligns across trials~\cite{lachaux1999}, and mid-frontal theta is associated with cognitive control~\cite{cavanagh2014}. Reteig et al.~\cite{reteig2019} recorded EEG during an 80-minute target-detection task with an incentive after 60 minutes. We reuse their preprocessed data.
+
+\textbf{POMDPs.} POMDPs model sequential decisions when the state is hidden~\cite{kaelbling1998,kochenderfer2022}, and the agent acts on a belief maintained by a discrete state filter~\cite[Ch.~19]{kochenderfer2022}. We solve ours with point-based value iteration~\cite{pineau2003} and compare it with the QMDP approximation~\cite{littman1995} (Sec.~\ref{sec:policies}).
+
+\textbf{Adaptive interventions and VOI.} Just-in-time adaptive interventions decide when to deliver support from sensed context~\cite{nahumshani2018}. Closed-loop neurofeedback has used real-time fMRI to train sustained attention~\cite{debettencourt2015}. We estimate VOI empirically, as the gap between planners with and without the EEG. To our knowledge, prior work has not compared EEG-guided intervention timing against such a scheduling-only control on held-out participants.
+
+% ======================================================================
+\section{Problem Formulation}\label{sec:formulation}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig1_task_behavior}
+\caption{Task time course (21 participants, mean $\pm$ SE): hit rate (top) and theta ITPC averaged over the three electrode pools of Sec.~\ref{sec:obs} (bottom), per 60-trial window. The dashed line marks the incentive announced after window 30 (60 minutes), the only intervention-like event in the data.}
+\label{fig:task}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{fig2_pomdp_structure}
+\caption{Dynamic decision network of the intervention POMDP, in the notation of~\cite[Fig.~19.1]{kochenderfer2022}. The state $s_t=(z_t,t,k_t)$ combines the hidden attention state $z_t$ with the known window $t$ and intervention count $k_t$ (Sec.~\ref{sec:formulation}). As in the textbook, informational edges into the action node are not shown: the agent chooses $a_t$ from its belief $b_t$, which summarizes all observations up to $t$.}
+\label{fig:pomdp}
+\end{figure}
+
+We model one 80-minute session as a finite-horizon POMDP with $H=40$ windows of 60 trials (about 2 minutes) each, and 39 decisions between windows (Fig.~\ref{fig:pomdp}).
+
+\textbf{State.} $s=(z,t,k)$, where $z\in\{E,L\}$ (engaged or lapsed) is hidden, $t\in\{1,\dots,40\}$ is the window, and $k\in\{0,\dots,15\}$ counts past interventions.
+
+\textbf{Actions.} $a\in\{0,1\}$: continue, or intervene before the next window.
+
+\textbf{Transitions.} Without an intervention, or when already engaged, $z$ follows a time-varying Markov chain $P(z_{t+1}\mid z_t)=T_{r(t)}(z_t,z_{t+1})$, with regime $r(t)=\text{early}$ for $t\le 15$ and late otherwise. An intervention while lapsed restores engagement with a probability that fades with repetition and is bounded below by spontaneous recovery:
+\begin{equation}
+P(z_{t+1}{=}E \mid z_t{=}L, a_t{=}1, k) = \max\!\big(\rho\,\delta^{k},\, T_{r(t)}(L,E)\big),
+\end{equation}
+with $k_{t+1}=k_t+a_t$. Here $\rho$ is the base efficacy and $\delta\in(0,1]$ is the decay per repetition.
+
+\textbf{Observations.} After each window the agent observes $o_t\in\{0,1,2,3\}$, a quartile bin of calibrated theta ITPC (Sec.~\ref{sec:obs}), with emission model $O(o\mid z)$.
+
+\textbf{Reward.} Each window has 12 targets. The reward is the expected number of hits in the next window minus the intervention cost:
+\begin{equation}
+R(s_t,a_t) = 12\sum_{z'\in\{E,L\}} P(z_{t+1}{=}z'\mid s_t,a_t)\,p_{z'} - c\,a_t,
+\end{equation}
+where $p_E,p_L$ are state-conditional hit probabilities and $P(z_{t+1}\mid s_t,a_t)$ is the transition model above. The session total is \emph{net hits}. We use $c=2.5$ unless stated. Because $z$ is binary, the belief is a scalar $b_t=P(z_t{=}L)$, updated by the discrete state filter~\cite[Ch.~19]{kochenderfer2022} using $O$ and the time- and $k$-dependent transitions. The horizon is finite and undiscounted ($\gamma=1$), so a hit late in the session counts as much as an early one. The initial belief is the HMM's initial distribution $\pi$ fit on the training participants (on all 21 participants, $P(z_1{=}L)=0.02$). PBVI, QMDP and MyopicEEG update it with the first observation $o_1$. BlindPBVI starts from $\pi$ without that update.
+
+% ======================================================================
+\section{Approach}
+
+\subsection{Learning the latent dynamics}\label{sec:hmm}
+
+We fit a two-state Binomial hidden Markov model~\cite{rabiner1989} jointly to all participants' sequences of 40 hit counts, $\text{hits}_t\sim\text{Binomial}(12,p_z)$, with parameters shared across participants. Transitions use three regimes: early (windows 1$\to$16), late (16$\to$30 and 31$\to$40) and incentive (30$\to$31). Parameters are estimated by Baum--Welch with a Dirichlet pseudo-count of $10^{-3}$ and multiple random restarts, and states are ordered so that $E$ has the higher hit probability.
+
+\emph{Model choice.} A three-state HMM fit the hit counts better. With time-varying transitions in both, BIC was 3677 vs.\ 3765 and leave-one-participant-out log-likelihood was $-1797.5$ vs.\ $-1881.8$; a homogeneous three-state model had the lowest BIC (3635). We nevertheless use two states for interpretability: the decision problem is defined by engaged versus lapsed attention and by an intervention that moves $L\to E$, and a two-state belief is one-dimensional (Sec.~\ref{sec:policies}). For two states, the time-varying model fit slightly better than a homogeneous one on held-out likelihood ($-1881.8$ vs.\ $-1883.9$) and AIC, though not on BIC (3765 vs.\ 3758). We keep it because the bootstrap gives $P(\text{late } E{\to}L > \text{early } E{\to}L)=0.86$; the evidence for two regimes is therefore moderate.
+
+We take the incentive regime's $L\to E$ probability as $\rho$. The decay $\delta$ is not identifiable from a single event, so we fix $\delta=0.8$ and vary it in Sec.~\ref{sec:robust}. Table~\ref{tab:params} lists the full-data estimates. A participant bootstrap (200 resamples) gives a 95\% interval of $[0.32, 0.89]$ for $\rho$.
+
+The larger late $E\to L$ rate does not contradict the steeper early decline in hit rate (Fig.~\ref{fig:task}). Averaging per-participant linear fits, the hit rate fell by 1.8 percentage points per window over windows 1--15 and by 0.6 over windows 16--30 (early vs.\ late, paired $t$, $p=.004$). Almost everyone starts engaged, so even a small $E\to L$ rate quickly raises the lapsed share early on. Later, both $E\to L$ and $L\to E$ roughly double, so individuals switch more often while the group average sits near its equilibrium and changes slowly.
+
+\begin{table}[t]
+\centering
+\caption{HMM estimates on all 21 participants}
+\label{tab:params}
+\begin{tabular}{lc}
+\toprule
+Parameter & Estimate \\
+\midrule
+Hit probability, engaged / lapsed ($p_E$ / $p_L$) & 0.73 / 0.40 \\
+$E\to L$ per window, early / late & 0.083 / 0.154 \\
+Spontaneous $L\to E$ per window, early / late & 0.027 / 0.054 \\
+Intervention efficacy $\rho$ & 0.61 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{EEG observation model}\label{sec:obs}
+
+For each window we compute theta ITPC from the authors' preprocessed EEG, following~\cite{reteig2019}:
+\begin{itemize}
+\item Complex Morlet wavelets at 30 log-spaced frequencies (2--80~Hz, 3--12 cycles).
+\item Correct-rejection (non-target) trials only.
+\item A participant-specific peak in 3--7~Hz and 150--500~ms, averaged over $\pm$1~Hz and $\pm$60~ms around it.
+\item Electrode pools: mid-frontal (FCz, FC1, FC2) and left/right parieto-occipital (PO7, P5, P7 / PO8, P6, P8).
+\item Trial counts equalized across windows by random subsampling, averaged over 200 draws.
+\end{itemize}
+The pipeline reproduces the published 10-minute block ITPC: across participants, the median correlation is .96, .95 and .97 for the three pools (range .70--1.00). We average the three pools and calibrate causally, subtracting at window $t$ the participant's mean over windows $1,\dots,\min(t,5)$. We then discretize into quartile bins with edges set on the training participants. $O(o\mid z)$ uses HMM posterior-weighted counts with a Dirichlet(1) prior. We call this model \texttt{cal5\_mean\_4bin} (chosen post hoc; Sec.~\ref{sec:disc}).
+
+\subsection{Policies}\label{sec:policies}
+All policies act in the same POMDP:
+\begin{itemize}
+\item \textbf{PBVI}~\cite[Sec.~21.4]{kochenderfer2022}: finite-horizon PBVI with 101 belief points per $(t,k)$. With two states, exact value iteration over the one-dimensional belief is also possible. We use PBVI because it is simple and, here, effectively exact: on the full-data model its value (267.571) matches an independent dynamic program on a 4001-point belief grid (267.572) and Monte Carlo rollouts ($267.54\pm0.16$).
+\item \textbf{BlindPBVI} (VOI control): the same planner and model, with the belief propagated by the transition model only. Its actions depend only on $(t,k)$, which makes it the optimal open-loop schedule under the model~\cite[Sec.~9.9]{kochenderfer2022}.\footnote{BlindPBVI is not the \emph{blind lower bound} of~\cite[Sec.~21.3]{kochenderfer2022}, which evaluates policies that always take the same action. BlindPBVI's schedule changes with $t$ and $k$.}
+\item \textbf{QMDP}~\cite{littman1995}\cite[Sec.~21.1]{kochenderfer2022}. We had planned QMDP as a candidate solver. Because it assumes the state is revealed after one step, it cannot value waiting for more evidence, so we report it as a standard approximate baseline instead.
+\item \textbf{Never}: never intervenes.
+\item \textbf{Fixed@60m}: intervenes once after window 30, mirroring the incentive.
+\item \textbf{MyopicEEG}: intervenes when $\log O(o\mid E)/O(o\mid L)$ is at or below a threshold tuned by simulation on the training model.
+\item \textbf{OracleMDP}: observes $z$; a reference only, not an upper bound under model mismatch.
+\end{itemize}
+
+% ======================================================================
+\section{Experimental Setup}
+
+\textbf{Data.} We use the open dataset of Reteig et al.~\cite{reteig2019}, publicly available on OSF~\cite{reteig2018data}. Each of 21 participants completed 2400 trials over 80 minutes in eight 10-minute blocks, with 20\% targets, so each window has 12 targets. A performance-contingent incentive was announced between windows 30 and 31. The unit of analysis is a participant-window, giving 840 windows.
+
+\textbf{Pre-specified analysis plan.} We wrote the analysis plan and committed it to the project repository (\texttt{ANALYSIS\_PLAN.md}) before running the analyses below. It was not registered externally. It fixes the observation model, $c=2.5$, $\delta=0.8$, the contrasts, the statistics and the decision rules.
+
+\textbf{Primary evaluation: repeated group splits.} We run $R=100$ splits. For each split, a generator with a fixed seed (Appendix~\ref{app:hyper}) draws 7 test participants, and the other 14 form the training set.
+\begin{enumerate}
+\item \emph{Train}: fit the HMM (15 restarts), bin edges and $O(o\mid z)$, build the agent POMDP, and derive all policies.
+\item \emph{Test}: fit an independent HMM and emission model on the 7 test participants only, using the training bin edges. The result is the test environment.
+\item \emph{Simulate}: run 3000 episodes per policy with the same seed for every policy (common random numbers).
+\end{enumerate}
+The primary contrasts are \Cone{} = PBVI $-$ Never (does planned intervention help?) and \Ctwo{} = PBVI $-$ BlindPBVI (does EEG add value?), both in mean net hits. Splits share participants, so we use the corrected resampled $t$-test~\cite{nadeau2003}, which inflates the variance by $1/R + n_\text{test}/n_\text{train} = 0.51$. We apply Holm's correction~\cite{holm1979} across \Cone{} and \Ctwo{}. A contrast is supported only if its Holm-adjusted $p<.05$.
+
+\textbf{Robustness (pre-specified).} The checks reuse the same splits and seeds:
+(i)~agent $\delta=0.8$, environment $\delta\in\{0.5,\dots,1.0\}$;
+(ii)~agent keeps its fitted $\rho$, environment $\rho\in\{0.30,0.45,0.60,0.75,0.90\}$;
+(iii)~$c\in\{1,2,2.5,3,4,5,6,8\}$ for both agent and environment.
+
+\textbf{Parameter uncertainty (pre-specified) and permutation control (exploratory).} We solve the policies once on all 21 participants and evaluate them in 200 environments, each fit to a bootstrap resample of participants. Duplicated participants are relabelled as separate sequences. This tests robustness to parameter uncertainty; it is not a held-out test. For the permutation control, in each of the same 200 resamples we shuffle the calibrated ITPC across windows within each participant. This keeps each person's EEG distribution but breaks its link to the attention state. Because the HMM uses hits only, HMMs, resamples and simulation seeds match the unshuffled run exactly, so each shuffled \Ctwo{} is paired with its observed counterpart.
+
+\textbf{Implementation.} All code is in Python 3.13 (NumPy 2.5~\cite{harris2020numpy}, SciPy 1.16~\cite{virtanen2020scipy}). Scripts 01--17 (Appendix~\ref{app:code}; the incentive and hit-rate slope tests are computed by script 01) regenerate all features, models, evaluation results and figures from the raw data. A full rerun reproduced the evaluation result files byte-for-byte and all other outputs to numerical precision. Two supporting checks were run separately and are not part of these scripts: the 4001-point dynamic-programming check and the detrending analysis in Sec.~\ref{sec:disc}. On a 12-core laptop the primary analysis takes about 3 minutes and each bootstrap analysis about 13 minutes.
+
+% ======================================================================
+\section{Results}
+
+\subsection{Primary analysis}
+
+\begin{table}[t]
+\centering
+\caption{Held-out contrasts over 100 group splits (net hits; $c=2.5$, $\delta=0.8$). $p$: corrected resampled $t$-test; $^\dagger$Holm-adjusted across \Cone{} and \Ctwo{}; other rows unadjusted. Splits $>0$: share of splits in which the contrast was positive.}
+\label{tab:primary}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrcrr}
+\toprule
+Contrast & Mean & Corrected 95\% CI & $p$ & Splits $>0$ \\
+\midrule
+\textbf{\Cone{}} PBVI $-$ Never & $+7.5$ & $[-4.6, 19.7]$ & .44$^\dagger$ & 86\% \\
+\textbf{\Ctwo{}} PBVI $-$ BlindPBVI & $-0.07$ & $[-5.1, 4.9]$ & .98$^\dagger$ & 63\% \\
+PBVI $-$ Fixed@60m & $+2.8$ & $[-5.0, 10.7]$ & .48 & 71\% \\
+PBVI $-$ MyopicEEG & $+13.5$ & $[1.8, 25.3]$ & .024 & 98\% \\
+PBVI $-$ QMDP & $+2.8$ & $[-5.0, 10.5]$ & .48 & 69\% \\
+BlindPBVI $-$ Never & $+7.6$ & $[-5.4, 20.5]$ & .25 & 82\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig4_primary}
+\caption{Held-out contrasts over 100 group splits (positive: first policy earned more net hits). Faint dots are splits; large dots are means with the Nadeau--Bengio corrected 95\% CI. Colored rows are the primary contrasts.}
+\label{fig:primary}
+\end{figure}
+
+Neither pre-specified contrast met its decision rule (Table~\ref{tab:primary}, Fig.~\ref{fig:primary}). PBVI earned on average 7.5 more net hits than Never and was ahead in 86\% of splits, but the corrected interval includes zero. Across splits, the 2.5--97.5 percentile range was $[-9.2, 25.8]$ for \Cone{} and $[-7.6, 3.6]$ for \Ctwo{}. PBVI was also not distinguishable from Fixed@60m ($+2.8$, $p=.48$). PBVI and BlindPBVI were indistinguishable, so there is no evidence that EEG adds value beyond scheduling at $c=2.5$. Mean net hits per session were 254.7 (Never), 259.4 (Fixed@60m), 248.7 (MyopicEEG), 259.4 (QMDP), 262.3 (BlindPBVI), 262.2 (PBVI) and 273.8 (OracleMDP).
+
+Most of the variance comes from the test groups. The $\rho$ fitted to each set of 7 test participants ranged from 0 to 1 (median 0.66). Dropping the two splits with test $\rho<0.05$ leaves both conclusions unchanged (\Cone{} $+7.9$, \Ctwo{} $-0.04$). MyopicEEG was the only policy PBVI clearly beat. It reacts to every noisy reading and intervened 4.9 times per session, more than any other policy.
+
+\subsection{What a good schedule looks like}\label{sec:schedule}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig3_schedule}
+\caption{When each policy intervenes, on the model fit to all 21 participants (in-sample, 20{,}000 simulated sessions). Top: probability of being lapsed if nobody intervenes. Bottom: share of sessions in which each policy intervenes after each window; summed over windows, the heights give the expected interventions per session (legend; held-out averages are in the text). BlindPBVI intervenes after windows 11, 23 and 30 in every session; PBVI's timing varies with the EEG.}
+\label{fig:schedule}
+\end{figure}
+
+% Full-width figure: defined after Fig. (schedule) so numbering follows first mention; floats to the next page top, near Sec. VI-C.
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig5_robustness}
+\caption{The value of scheduling (\Cone{}) tends to grow with efficacy and durability and to shrink with cost, while the value of EEG (\Ctwo{}) stays near zero. Pre-specified robustness checks over the same 100 held-out splits: mean and Nadeau--Bengio corrected 95\% CI (markers offset horizontally; filled markers: CI excludes 0; red dashed lines: the agent's assumption or the primary setting). (a)~True efficacy $\rho$ in the test environment varies; the agent keeps its training-set estimate. (b)~True decay $\delta$ varies; the agent assumes $\delta=0.8$. (c)~Cost $c$ changes for both agent and environment, so the agent is never wrong about $c$; $x$-values are evenly spaced, not to scale.}
+\label{fig:robust}
+\end{figure*}
+
+BlindPBVI, which ignores the EEG, gained as much over Never as PBVI did in held-out tests ($+7.6$ vs.\ $+7.5$; \Ctwo{} $\approx 0$), so whatever benefit there is comes from the schedule rather than the sensing. Both also intervened about equally often (3.40 vs.\ 3.33 per session). Fig.~\ref{fig:schedule} shows the schedule on the full-data model. That model is in-sample, so its counts (3.45 and 3.00) differ slightly from these held-out averages. Without intervention, the probability of being lapsed rises from 0.02 at window 1, passes 0.5 around window 11, and levels off near 0.74. BlindPBVI intervenes after windows 11, 23 and 30 (about 22, 46 and 60 minutes), the same for every person. Three properties of the fitted dynamics explain this schedule:
+\begin{itemize}
+\item \textbf{Timing of the first intervention.} It comes once a lapse is likely while plenty of the session remains.
+\item \textbf{Spacing.} Under the fitted model, relapse is faster late in the session (E$\to$L 0.154 vs.\ 0.083 per window), so later interventions are closer together.
+\item \textbf{Stopping.} Efficacy decays (0.61, 0.49, 0.39 for the first three), so a fourth intervention would not repay its cost.
+\end{itemize}
+PBVI follows the same pattern but spreads its interventions over windows 6--35 in response to the EEG.
+
+\subsection{Robustness}\label{sec:robust}
+
+Across every condition, \Ctwo{} stayed between $-0.3$ and $+1.0$ (Fig.~\ref{fig:robust}). \Cone{} tended to grow with the environment's $\rho$ and $\delta$ and to shrink with cost:
+\begin{itemize}
+\item \emph{Efficacy (a).} \Cone{} rose from about zero at $\rho=0.3$ to $+15.7$ $[1.2, 30.3]$ at $\rho=0.9$, the only condition whose interval excluded zero. At $\rho=0.6$ it was $+8.1$ rather than the primary $+7.5$, because here the environment's $\rho$ is fixed across splits instead of being estimated from each set of 7 test participants.
+\item \emph{Decay (b).} When the true $\delta$ was 0.5 instead of the assumed 0.8, \Cone{} fell to $+2.4$ but stayed positive on average.
+\item \emph{Cost (c).} \Cone{} was largest at $c=1$ ($+14.2$, lower bound $-0.04$) and reached zero or below at $c\ge 6$. The agent knows $c$, so these losses reflect the mismatch between the training and test models.
+\item \emph{Best baseline.} PBVI never beat the best of \{Never, Fixed@60m, MyopicEEG, BlindPBVI\}. That baseline was usually BlindPBVI (a tie). Where interventions were weak ($\delta\le0.6$, $\rho=0.3$, $c=4$--6), it was Fixed@60m, by up to 2.3 hits.
+\end{itemize}
+
+\subsection{EEG carries information that does not transfer}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig6_eeg_value}
+\caption{Value of EEG, \Ctwo{} $=$ PBVI $-$ BlindPBVI (net hits per session; bars are means), under three evaluation regimes. Left and middle: 200 bootstrap environments built from all 21 participants (in-sample), with real or within-participant shuffled EEG (paired resamples). Right: 100 held-out splits (new participants); three splits below $-7$ are drawn at the axis limit.}
+\label{fig:eeg}
+\end{figure}
+
+Under parameter uncertainty, with policies evaluated on bootstrap models of the same participants (in-sample), \Cone{} was $+11.3$, above its held-out $+7.5$, and \Ctwo{} was $+1.5$ (positive in 91\%). The permutation control shows that this in-sample gain is real information rather than fitting noise, though part of it may reflect time on task (Sec.~\ref{sec:disc}; Fig.~\ref{fig:eeg}). Shuffling the EEG within participants reduced \Ctwo{} to $+0.1$, and none of the 200 shuffled values reached the observed mean. The fitted emission model also separated the two states more strongly with real EEG (maximum $|\log$ likelihood ratio$|$ 0.49) than with shuffled EEG (median 0.12). On new people the same quantity was $-0.07$. The EEG therefore says something about attention within the people it was learned from, but in our evaluation this did not carry over to new people.
+
+% ======================================================================
+\section{Discussion and Limitations}\label{sec:disc}
+\textbf{What value there is comes from scheduling.} A schedule planned against the population's time course of lapses, relapse and fading efficacy, with no knowledge of the individual, captured all of PBVI's gain over never intervening (Sec.~\ref{sec:schedule}). The interval for this gain was wide mainly because each test group has only 7 participants and the test-group $\rho$ ranged from 0 to 1. It also depends on the intervention: it was large when interventions were effective, durable and cheap, and it vanished when they were weak or costly. Studies of interventions should therefore measure $\rho$ and especially $\delta$, which our data cannot identify.
+
+\textbf{Implications for group settings.} The optimal blind schedule is identical for everyone, which matches settings such as classrooms or meetings where one intervention reaches a whole group. The fitted model suggests three principles rather than specific times: wait until lapses accumulate, intervene more often late in a session when relapse is fast, and stop once repeated interventions lose effect. Reacting to every momentary sign of inattention, as MyopicEEG does, was the worst strategy. These are suggestions only, because our task, participants and reward (target hits rather than learning) differ from a classroom.
+
+\textbf{EEG needs personalization.} Theta ITPC carried real state information within the participants it was fit to, but we found no evidence that it added value for new ones. The simplest explanation is that the mapping from ITPC to attention state differs between people, and subtracting an early-session baseline does not align it. A second explanation cannot be ruled out: each held-out environment fits its emission model to only 7 participants, so part of the gap may be estimation noise in small test groups rather than differences between people. The wide spread of held-out \Ctwo{} (minimum $-25.2$) is consistent with this. A useful EEG-guided policy would likely learn each person's emission model online, for example with a hierarchical Bayesian prior updated during the session.
+
+\textbf{Evaluation changes the conclusion.} The same EEG model looks worth $+1.5$ hits in-sample, and an earlier 3-fold analysis suggested 3--7 hits, but on held-out people it is worth $-0.07$; a blind control and an evaluation fixed in advance were needed to see this.
+
+\textbf{Limitations.}
+\begin{itemize}
+\item \textbf{Sample.} 21 participants performed one laboratory task.
+\item \textbf{Simulated interventions.} $\rho$ comes from a single incentive event, which may not resemble a brief prompt, and is assumed constant across the session; $\delta$ is assumed. All comparisons are conditional on this intervention model.
+\item \textbf{Post-hoc model choice.} \texttt{cal5\_mean\_4bin} was chosen after earlier exploratory results were seen (Appendix~\ref{app:lopo}); we froze it in the plan.
+\item \textbf{Latent-state model.} A three-state HMM fit better, and the early/late split is only moderately supported (Sec.~\ref{sec:hmm}); the schedule's spacing depends on it.
+\item \textbf{Time confound.} Part of the EEG--state association may reflect time on task. After per-participant detrending, the engaged-minus-lapsed ITPC difference fell from .0216 to .0089 ($p=.0019$ to $.052$). The within-participant shuffle also breaks this trend, so the permutation control cannot fully separate the two.
+\item \textbf{Single feature.} We tested one EEG feature and one calibration.
+\item \textbf{Myopic baseline.} MyopicEEG's tuned threshold was sensitive to its seed (up to 9 hits).
+\end{itemize}
+
+% ======================================================================
+\section{Conclusion}
+
+We framed attention-intervention timing as a POMDP and evaluated it on held-out participants from a real EEG dataset. Belief-based planning tended to help, in the direction the model predicts ($+7.5$ net hits over never intervening), but the gain was not statistically established, was not distinguishable from a single intervention at 60 minutes, and depends strongly on how effective and durable interventions are. We found no evidence that EEG added value for new people, even though it was informative within the people it was learned from. Our results suggest scheduling interventions against population dynamics first and treating per-person EEG calibration as a prerequisite rather than an add-on. Future work includes online per-person emission models, real intervention experiments that measure $\rho$ and $\delta$, and EEG features that are more invariant across participants.
+
+\printbibliography
+
+% ======================================================================
+\appendices
+
+\section{Hyperparameters and seeds}\label{app:hyper}
+
+\begin{table}[h]
+\centering
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{ll}
+\toprule
+Item & Value \\
+\midrule
+Window / horizon & 60 trials / 40 windows, 39 decisions \\
+HMM restarts / pseudo-count & 15 / $10^{-3}$ \\
+Observation model & mean of 3 pools, causal 5-window baseline, \\
+ & 4 quantile bins, Dirichlet(1) \\
+$c$ / $\delta$ / max tracked $k$ & 2.5 / 0.8 / 15 \\
+PBVI belief points & 101 per $(t,k)$ \\
+Episodes per policy & 3000, shared seed across policies \\
+MyopicEEG tuning & 1500 training episodes per threshold \\
+Split seeds & $20261202+r$, $r=0..99$ \\
+Bootstrap / permutation seeds & $20261202+\{50000, 80000\}+b$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Earlier leave-one-participant-out (LOPO) analysis}\label{app:lopo}
+
+Before writing the analysis plan we ran a 21-fold leave-one-participant-out analysis, with each held-out simulator fit to that participant's 40 windows by empirical Bayes. At $c=2.5$, PBVI scored 261.3 net hits against 256.4 for Never (paired $t$, $p=.007$), 252.3 for MyopicEEG ($p=.002$), 259.8 for Fixed@60m ($p=.20$) and 259.9 for QMDP ($p=.17$). BlindPBVI scored 262.9. We treat this as secondary for two reasons: each participant's $\rho$ is largely set by the prior, and the observation model was selected after these results. Its pattern agrees with the primary analysis.
+
+\section{Code map}\label{app:code}
+
+\begin{table}[h]
+\centering
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{ll}
+\toprule
+Script & Purpose \\
+\midrule
+01--03 & behavior per window; theta ITPC from preprocessed EEG \\
+04--07 & EEG diagnostics; HMMs; observation models; POMDP solvers \\
+08--12 & earlier leave-one-participant-out (LOPO) and 3-fold \\
+ & evaluation, sensitivity, extensions \\
+13 & primary repeated-split evaluation (Table~\ref{tab:primary}) \\
+14 & robustness checks (Fig.~\ref{fig:robust}) \\
+15--16 & parameter uncertainty; EEG permutation control \\
+17 & all paper figures \\
+\bottomrule
+\end{tabular}
+\end{table}
+On macOS, run scripts 08, 09 and 13--16 with \texttt{OMP\_NUM\_THREADS=1 VECLIB\_MAXIMUM\_THREADS=1 LOKY\_MAX\_CPU\_COUNT=4}; parallel workers otherwise crash intermittently. Scripts 14--16 cache per-split results and resume after such a crash.
+
+\end{document}
